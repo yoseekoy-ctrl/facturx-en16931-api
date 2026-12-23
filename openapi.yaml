@@ -1,0 +1,483 @@
+openapi: 3.0.3
+info:
+  title: Factur-X & EN 16931 Compliance API
+  version: 1.0.0
+  description: |
+    Deterministic, zero-storage compliance API for **Factur-X 1.0**, **ZUGFeRD 2.x**, and **EN 16931 (UN/CEFACT CII D16B)** electronic invoices.
+    Built on Cloudflare Workers Edge for the France 2026-2027 B2B e-invoicing reform, ERP/SaaS integrations, accounting pipelines, n8n/Make workflows, and AI agents.
+
+    ### Capabilities
+    - **Validate** Factur-X / ZUGFeRD XML or embedded PDF/A-3 (uncompressed & FlateDecode streams)
+    - **Extract** clean, flat, normalized JSON ready for accounting & automation
+    - **Generate** compliant EN 16931 CII XML from JSON with automatic VAT & total calculation
+    - **Verify** French companies via the official government registry (SIRET/SIREN Luhn, expected FR intra-EU VAT, IBAN mod-97)
+  contact:
+    name: Yoh Digital — RapidAPI Hub
+    url: https://rapidapi.com/yohdigital/api/factur-x-en-16931-compliance-api1
+  license:
+    name: MIT
+    url: https://opensource.org/licenses/MIT
+servers:
+  - url: https://factur-x-en-16931-compliance-api1.p.rapidapi.com
+    description: RapidAPI Hub Production Gateway (recommended)
+  - url: https://facturx-api.yoh-digital.workers.dev
+    description: Cloudflare Workers Edge Endpoint
+security:
+  - RapidAPIKey: []
+    RapidAPIHost: []
+tags:
+  - name: System
+    description: Health check and API metadata
+  - name: Compliance
+    description: Factur-X / ZUGFeRD / EN 16931 validation
+  - name: Extraction
+    description: Structured JSON extraction from XML or PDF/A-3
+  - name: Generation
+    description: Compliant Factur-X EN 16931 XML generation
+  - name: Verification
+    description: French company SIRET/SIREN, intra-EU VAT & IBAN verification
+paths:
+  /health:
+    get:
+      operationId: getHealth
+      summary: Health check & API metadata
+      description: Returns API version, supported standards, and endpoint directory. Does not require authentication.
+      tags: [System]
+      security: []
+      responses:
+        "200":
+          description: API status and endpoint list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  name:
+                    type: string
+                    example: Factur-X & EN 16931 Compliance API
+                  version:
+                    type: string
+                    example: 1.0.0
+                  status:
+                    type: string
+                    example: ok
+                  standards:
+                    type: array
+                    items:
+                      type: string
+                  endpoints:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        method: { type: string }
+                        path: { type: string }
+                        description: { type: string }
+  /v1/validate:
+    post:
+      operationId: validateFacturX
+      summary: Validate Factur-X / ZUGFeRD XML or PDF/A-3
+      description: |
+        Validates a Factur-X / ZUGFeRD CII invoice sent as raw `application/xml`, JSON `{ "xml": "..." }`, or JSON `{ "pdf_base64": "..." }`.
+        Detects the profile (`MINIMUM`, `BASIC WL`, `BASIC`, `EN 16931`, `EXTENDED`), checks mandatory EN 16931 business terms (BT), verifies arithmetic consistency (lines, VAT breakdown, HT + TVA = TTC within 0.02), and validates SIRET/SIREN/VAT/IBAN formats.
+      tags: [Compliance]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  required: [xml]
+                  properties:
+                    xml:
+                      type: string
+                      description: Raw Factur-X / ZUGFeRD CrossIndustryInvoice XML string
+                - type: object
+                  required: [pdf_base64]
+                  properties:
+                    pdf_base64:
+                      type: string
+                      description: Base64-encoded PDF/A-3 file containing an embedded Factur-X / ZUGFeRD XML stream
+          application/xml:
+            schema:
+              type: string
+      responses:
+        "200":
+          description: Validation report with compliance score (0-100), errors, warnings, and summary
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ValidationResult"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+  /v1/extract:
+    post:
+      operationId: extractFacturX
+      summary: Extract normalized JSON from Factur-X XML or PDF/A-3
+      description: |
+        Parses a Factur-X / ZUGFeRD CII invoice (raw XML, JSON `{ "xml": "..." }`, or JSON `{ "pdf_base64": "..." }`) into a flat, normalized JSON object ready for ERPs, accounting tools, n8n/Make, or AI agents.
+      tags: [Extraction]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  required: [xml]
+                  properties:
+                    xml:
+                      type: string
+                - type: object
+                  required: [pdf_base64]
+                  properties:
+                    pdf_base64:
+                      type: string
+          application/xml:
+            schema:
+              type: string
+      responses:
+        "200":
+          description: Normalized invoice JSON
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExtractedInvoice"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+  /v1/generate:
+    post:
+      operationId: generateFacturX
+      summary: Generate Factur-X EN 16931 XML from JSON
+      description: |
+        Generates a standards-compliant Factur-X EN 16931 (`urn:cen.eu:en16931:2017`) CrossIndustryInvoice XML from a JSON payload.
+        Automatically computes line totals, VAT breakdown buckets, total HT, total TVA, total TTC, due payable amount, and runs self-validation on the generated XML.
+      tags: [Generation]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GenerateInvoiceInput"
+      responses:
+        "200":
+          description: Generated XML, calculated totals, and self-validation report
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GenerateResult"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+  /v1/verify-company/{siret}:
+    get:
+      operationId: verifyFrenchCompany
+      summary: Verify French SIRET/SIREN, intra-EU VAT & IBAN
+      description: |
+        Validates a French SIRET (14 digits) or SIREN (9 digits) with Luhn checksum, queries the official French government registry (`recherche-entreprises.api.gouv.fr`), computes the expected French intra-EU VAT number (`FR` + key + SIREN), and optionally validates a supplied VAT number and IBAN (ISO 13616 mod-97).
+      tags: [Verification]
+      parameters:
+        - name: siret
+          in: path
+          required: true
+          description: French 14-digit SIRET or 9-digit SIREN
+          schema:
+            type: string
+            example: "552049447"
+        - name: vat
+          in: query
+          required: false
+          description: Optional intra-EU VAT number to validate and compare against expected French VAT
+          schema:
+            type: string
+            example: "FR35552049447"
+        - name: iban
+          in: query
+          required: false
+          description: Optional IBAN to validate (length & ISO 13616 mod-97 checksum)
+          schema:
+            type: string
+            example: "FR7630006000011234567890189"
+      responses:
+        "200":
+          description: Full company & banking compliance report
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CompanyVerificationResult"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+components:
+  securitySchemes:
+    RapidAPIKey:
+      type: apiKey
+      in: header
+      name: X-RapidAPI-Key
+    RapidAPIHost:
+      type: apiKey
+      in: header
+      name: X-RapidAPI-Host
+  responses:
+    BadRequest:
+      description: Invalid request payload
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    UnprocessableEntity:
+      description: XML parse error or PDF without embedded Factur-X XML
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+  schemas:
+    ErrorResponse:
+      type: object
+      properties:
+        error:
+          type: object
+          properties:
+            code: { type: string }
+            message: { type: string }
+            details: { nullable: true }
+    ValidationIssue:
+      type: object
+      properties:
+        code: { type: string }
+        field: { type: string }
+        severity:
+          type: string
+          enum: [error, warning]
+        message: { type: string }
+    ValidationSummary:
+      type: object
+      properties:
+        invoice_number: { type: string, nullable: true }
+        issue_date: { type: string, nullable: true }
+        currency: { type: string, nullable: true }
+        seller_name: { type: string, nullable: true }
+        buyer_name: { type: string, nullable: true }
+        line_count: { type: integer }
+        total_ht: { type: number, nullable: true }
+        total_tva: { type: number, nullable: true }
+        total_ttc: { type: number, nullable: true }
+    ValidationResult:
+      type: object
+      properties:
+        valid: { type: boolean }
+        profile:
+          type: string
+          enum: [MINIMUM, BASIC WL, BASIC, EN 16931, EXTENDED, UNKNOWN]
+        guideline_id: { type: string, nullable: true }
+        score: { type: integer, minimum: 0, maximum: 100 }
+        errors:
+          type: array
+          items: { $ref: "#/components/schemas/ValidationIssue" }
+        warnings:
+          type: array
+          items: { $ref: "#/components/schemas/ValidationIssue" }
+        summary:
+          $ref: "#/components/schemas/ValidationSummary"
+    PostalAddress:
+      type: object
+      properties:
+        line1: { type: string, nullable: true }
+        line2: { type: string, nullable: true }
+        postal_code: { type: string, nullable: true }
+        city: { type: string, nullable: true }
+        country: { type: string, nullable: true }
+    TradeParty:
+      type: object
+      properties:
+        name: { type: string, nullable: true }
+        siren: { type: string, nullable: true }
+        siret: { type: string, nullable: true }
+        legal_id: { type: string, nullable: true }
+        legal_id_scheme: { type: string, nullable: true }
+        vat_number: { type: string, nullable: true }
+        address: { $ref: "#/components/schemas/PostalAddress" }
+    InvoiceLine:
+      type: object
+      properties:
+        line_id: { type: string, nullable: true }
+        name: { type: string, nullable: true }
+        description: { type: string, nullable: true }
+        seller_item_id: { type: string, nullable: true }
+        quantity: { type: number, nullable: true }
+        unit_code: { type: string, nullable: true }
+        unit_price: { type: number, nullable: true }
+        vat_rate: { type: number, nullable: true }
+        vat_category: { type: string, nullable: true }
+        line_total_ht: { type: number, nullable: true }
+    VatBreakdownItem:
+      type: object
+      properties:
+        category: { type: string, nullable: true }
+        rate: { type: number, nullable: true }
+        basis_amount: { type: number, nullable: true }
+        tax_amount: { type: number, nullable: true }
+    InvoiceTotals:
+      type: object
+      properties:
+        line_total_ht: { type: number, nullable: true }
+        charge_total: { type: number, nullable: true }
+        allowance_total: { type: number, nullable: true }
+        total_ht: { type: number, nullable: true }
+        total_tva: { type: number, nullable: true }
+        total_ttc: { type: number, nullable: true }
+        prepaid_amount: { type: number, nullable: true }
+        due_payable: { type: number, nullable: true }
+    PaymentInfo:
+      type: object
+      properties:
+        payment_means_code: { type: string, nullable: true }
+        iban: { type: string, nullable: true }
+        bic: { type: string, nullable: true }
+        payment_reference: { type: string, nullable: true }
+        payment_terms: { type: string, nullable: true }
+    ExtractedInvoice:
+      type: object
+      properties:
+        profile:
+          type: string
+          enum: [MINIMUM, BASIC WL, BASIC, EN 16931, EXTENDED, UNKNOWN]
+        guideline_id: { type: string, nullable: true }
+        source_type: { type: string, enum: [xml, pdf] }
+        source_filename: { type: string, nullable: true }
+        invoice_number: { type: string, nullable: true }
+        type_code: { type: string, nullable: true }
+        issue_date: { type: string, nullable: true }
+        due_date: { type: string, nullable: true }
+        currency: { type: string, nullable: true }
+        buyer_reference: { type: string, nullable: true }
+        order_reference: { type: string, nullable: true }
+        notes:
+          type: array
+          items: { type: string }
+        seller: { $ref: "#/components/schemas/TradeParty" }
+        buyer: { $ref: "#/components/schemas/TradeParty" }
+        lines:
+          type: array
+          items: { $ref: "#/components/schemas/InvoiceLine" }
+        vat_breakdown:
+          type: array
+          items: { $ref: "#/components/schemas/VatBreakdownItem" }
+        totals: { $ref: "#/components/schemas/InvoiceTotals" }
+        payment: { $ref: "#/components/schemas/PaymentInfo" }
+    GeneratePartyInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string }
+        siret: { type: string }
+        siren: { type: string }
+        vat_number: { type: string }
+        address:
+          type: object
+          properties:
+            line1: { type: string }
+            line2: { type: string }
+            postal_code: { type: string }
+            city: { type: string }
+            country: { type: string, default: FR }
+    GenerateLineInput:
+      type: object
+      required: [name, quantity, unit_price, vat_rate]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        description: { type: string }
+        quantity: { type: number }
+        unit_code: { type: string, default: C62 }
+        unit_price: { type: number }
+        vat_rate: { type: number }
+        vat_category: { type: string, default: S }
+    GenerateInvoiceInput:
+      type: object
+      required: [invoice_number, issue_date, seller, buyer, lines]
+      properties:
+        invoice_number: { type: string, example: "FA-2026-0042" }
+        type_code: { type: string, default: "380" }
+        issue_date: { type: string, example: "2026-12-23" }
+        due_date: { type: string, example: "2027-01-22" }
+        currency: { type: string, default: "EUR" }
+        buyer_reference: { type: string }
+        order_reference: { type: string }
+        payment_reference: { type: string }
+        payment_terms: { type: string }
+        note: { type: string }
+        iban: { type: string }
+        bic: { type: string }
+        prepaid_amount: { type: number }
+        seller: { $ref: "#/components/schemas/GeneratePartyInput" }
+        buyer: { $ref: "#/components/schemas/GeneratePartyInput" }
+        lines:
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/GenerateLineInput" }
+    GenerateResult:
+      type: object
+      properties:
+        xml: { type: string }
+        profile: { type: string, example: "EN 16931" }
+        guideline_id: { type: string, example: "urn:cen.eu:en16931:2017" }
+        totals:
+          type: object
+          properties:
+            line_total_ht: { type: number }
+            total_ht: { type: number }
+            total_tva: { type: number }
+            total_ttc: { type: number }
+            due_payable: { type: number }
+        validation:
+          $ref: "#/components/schemas/ValidationResult"
+    CompanyVerificationResult:
+      type: object
+      properties:
+        query: { type: string }
+        siret:
+          type: object
+          properties:
+            value: { type: string, nullable: true }
+            valid_format: { type: boolean }
+            valid_luhn: { type: boolean }
+        siren:
+          type: object
+          properties:
+            value: { type: string, nullable: true }
+            valid_format: { type: boolean }
+            valid_luhn: { type: boolean }
+        vat:
+          type: object
+          properties:
+            expected_fr_vat: { type: string, nullable: true }
+            provided_vat: { type: string, nullable: true }
+            valid_format: { type: boolean, nullable: true }
+            matches_expected: { type: boolean, nullable: true }
+        iban:
+          type: object
+          properties:
+            provided_iban: { type: string, nullable: true }
+            valid: { type: boolean, nullable: true }
+            country: { type: string, nullable: true }
+        registry:
+          type: object
+          properties:
+            found: { type: boolean }
+            source: { type: string }
+            legal_name: { type: string, nullable: true }
+            status: { type: string, nullable: true }
+            is_active: { type: boolean, nullable: true }
+            naf_code: { type: string, nullable: true }
+            legal_nature: { type: string, nullable: true }
+            creation_date: { type: string, nullable: true }
+            address: { type: string, nullable: true }
+            postal_code: { type: string, nullable: true }
+            city: { type: string, nullable: true }
+            headquarters_siret: { type: string, nullable: true }
+            error: { type: string }
+        compliant: { type: boolean }
